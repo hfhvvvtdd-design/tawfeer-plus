@@ -4,13 +4,13 @@
   "private": true,
   "description": "خادم توفير بلس — NestJS + Prisma",
   "scripts": {
-    "db:seed": "ts-node prisma/seed.ts",
+    "db:seed": "ts-node prisma/fix-then-seed.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio"
   },
   "prisma": {
-    "seed": "ts-node prisma/seed.ts"
+    "seed": "ts-node prisma/fix-then-seed.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",
