@@ -1,0 +1,284 @@
+// ──────────────────────────────────────────────────────────────────────
+// توفير بلس — مخطط قاعدة البيانات الرسمي (المرحلة الأولى)
+// التوثيق الكامل: docs/DATABASE.md
+//
+// قواعد أساسية:
+//   - كل المبالغ بالريال اليمني كأعداد صحيحة (Int) بلا كسور عشرية
+//   - أسماء الأعمدة في قاعدة البيانات snake_case عبر @map
+//   - حذف الطلب يحذف بنوده وسجل حالاته (Cascade)، وحذف منتج
+//     مرتبط ببند طلب قائم ممنوع (Restrict)
+// ──────────────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── الأنواع المعددة (10) ───
+
+// دور المستخدم
+enum Role {
+  customer
+  merchant
+  admin
+  delivery
+}
+
+// نوع منشأة التاجر
+enum BranchType {
+  pharmacy
+  medical_store
+  clinic
+  hospital
+}
+
+// حالة التاجر
+enum MerchantStatus {
+  pending
+  approved
+  rejected
+  suspended
+}
+
+// حالة المنتج
+enum ProductStatus {
+  draft
+  pending_review
+  approved
+  rejected
+}
+
+// حالة الطلب
+enum OrderStatus {
+  pending
+  confirmed
+  preparing
+  out_for_delivery
+  delivered
+  cancelled
+  returned
+}
+
+// طريقة الدفع
+enum PaymentMethod {
+  cod
+  wallet
+  jawali
+  one_cash
+  m_floos
+  cash_wallet
+}
+
+// حالة الدفع
+enum PaymentStatus {
+  unpaid
+  awaiting_confirmation
+  paid
+  refunded
+}
+
+// نوع السعر في بند الطلب
+enum PriceType {
+  retail
+  wholesale
+}
+
+// نوع عملية المحفظة
+enum WalletTxType {
+  topup
+  purchase
+  refund
+  payout
+}
+
+// حالة عملية المحفظة
+enum WalletTxStatus {
+  pending
+  confirmed
+  rejected
+}
+
+// ─── users — المستخدمون (الدخول برقم الهاتف) ───
+
+model User {
+  id            String   @id @default(uuid()) @db.Uuid
+  phone         String   @unique @db.VarChar(20)
+  name          String   @db.VarChar(120)
+  passwordHash  String   @map("password_hash") @db.VarChar(255)
+  role          Role     @default(customer)
+  isOrgCustomer Boolean  @default(false) @map("is_org_customer")
+  walletBalance Int      @default(0) @map("wallet_balance")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  merchant           Merchant?
+  orders             Order[]
+  walletTransactions WalletTransaction[]
+  statusChanges      OrderStatusHistory[] @relation("ChangedBy")
+
+  @@map("users")
+}
+
+// ─── merchants — التجار ───
+
+model Merchant {
+  id             String         @id @default(uuid()) @db.Uuid
+  userId         String         @unique @map("user_id") @db.Uuid
+  storeName      String         @map("store_name") @db.VarChar(120)
+  licenseNo      String?        @map("license_no") @db.VarChar(60)
+  branchType     BranchType     @default(pharmacy) @map("branch_type")
+  status         MerchantStatus @default(pending)
+  commissionRate Decimal        @default(5) @map("commission_rate") @db.Decimal(5, 2)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  products   Product[]
+  orderItems OrderItem[]
+
+  @@index([status])
+  @@map("merchants")
+}
+
+// ─── categories — الفئات (شجرة ذاتية) ───
+
+model Category {
+  id       String  @id @default(uuid()) @db.Uuid
+  nameAr   String  @map("name_ar") @db.VarChar(80)
+  slug     String  @unique @db.VarChar(80)
+  icon     String? @db.VarChar(40)
+  parentId String? @map("parent_id") @db.Uuid
+
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children Category[] @relation("CategoryTree")
+  products Product[]
+
+  @@index([parentId])
+  @@map("categories")
+}
+
+// ─── products — المنتجات ───
+
+model Product {
+  id             String        @id @default(uuid()) @db.Uuid
+  merchantId     String        @map("merchant_id") @db.Uuid
+  categoryId     String        @map("category_id") @db.Uuid
+  nameAr         String        @map("name_ar") @db.VarChar(160)
+  description    String?
+  sku            String        @db.VarChar(60)
+  unit           String?       @db.VarChar(40)
+  priceRetail    Int           @default(0) @map("price_retail")
+  priceWholesale Int           @default(0) @map("price_wholesale")
+  stock          Int           @default(0)
+  status         ProductStatus @default(draft)
+  rejectReason   String?       @map("reject_reason")
+  images         Json          @default("[]")
+  isActive       Boolean       @default(true) @map("is_active")
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  merchant   Merchant     @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  category   Category     @relation(fields: [categoryId], references: [id])
+  orderItems OrderItem[]
+
+  @@unique([merchantId, sku])
+  @@index([categoryId])
+  @@index([status])
+  @@map("products")
+}
+
+// ─── orders — الطلبات ───
+
+model Order {
+  id                String        @id @default(uuid()) @db.Uuid
+  orderNumber       String        @unique @map("order_number") @db.VarChar(20)
+  customerId        String        @map("customer_id") @db.Uuid
+  status            OrderStatus   @default(pending)
+  paymentMethod     PaymentMethod @map("payment_method")
+  paymentStatus     PaymentStatus @default(unpaid) @map("payment_status")
+  paymentReceiptUrl String?       @map("payment_receipt_url")
+  subtotal          Int           @default(0)
+  deliveryFee       Int           @default(0) @map("delivery_fee")
+  discount          Int           @default(0)
+  total             Int           @default(0)
+  city              String        @default("صنعاء") @db.VarChar(60)
+  address           String
+  phone             String        @db.VarChar(20)
+  notes             String?
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer           User                 @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  items              OrderItem[]
+  statusHistory      OrderStatusHistory[]
+  walletTransactions WalletTransaction[]
+
+  @@index([customerId])
+  @@index([status])
+  @@map("orders")
+}
+
+// ─── order_items — بنود الطلب ───
+
+model OrderItem {
+  id         String    @id @default(uuid()) @db.Uuid
+  orderId    String    @map("order_id") @db.Uuid
+  productId  String    @map("product_id") @db.Uuid
+  merchantId String    @map("merchant_id") @db.Uuid
+  qty        Int
+  unitPrice  Int       @map("unit_price")
+  priceType  PriceType @default(retail) @map("price_type")
+  lineTotal  Int       @map("line_total")
+
+  order    Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id])
+  merchant Merchant @relation(fields: [merchantId], references: [id])
+
+  @@index([orderId])
+  @@index([merchantId])
+  @@map("order_items")
+}
+
+// ─── order_status_history — سجل حالات الطلب ───
+
+model OrderStatusHistory {
+  id         String       @id @default(uuid()) @db.Uuid
+  orderId    String       @map("order_id") @db.Uuid
+  fromStatus OrderStatus? @map("from_status")
+  toStatus   OrderStatus  @map("to_status")
+  changedBy  String?      @map("changed_by") @db.Uuid
+  note       String?
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  changer User?  @relation("ChangedBy", fields: [changedBy], references: [id])
+
+  @@index([orderId])
+  @@map("order_status_history")
+}
+
+// ─── wallet_transactions — عمليات المحافظ ───
+
+model WalletTransaction {
+  id         String         @id @default(uuid()) @db.Uuid
+  userId     String         @map("user_id") @db.Uuid
+  type       WalletTxType
+  amount     Int
+  method     String         @db.VarChar(30)
+  receiptUrl String?        @map("receipt_url")
+  status     WalletTxStatus @default(pending)
+  orderId    String?        @map("order_id") @db.Uuid
+  note       String?
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order Order? @relation(fields: [orderId], references: [id])
+
+  @@index([userId])
+  @@index([status])
+  @@map("wallet_transactions")
+}
