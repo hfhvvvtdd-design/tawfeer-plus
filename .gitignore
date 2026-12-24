@@ -1,0 +1,26 @@
+# التبعيات
+node_modules/
+
+# مخرجات البناء
+dist/
+build/
+*.tsbuildinfo
+
+# البيئة والأسرار
+.env
+.env.*
+!.env.example
+
+# السجلات
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# نظام التشغيل
+.DS_Store
+Thumbs.db
+
+# أدوات التطوير
+coverage/
+.idea/
+.vscode/

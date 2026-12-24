@@ -1,0 +1,22 @@
+# قاعدة بيانات التطوير المحلية — توفير بلس
+# تُنشئ قاعدتين عند أول تشغيل:
+#   - tawfeerplus : مخطط المرحلة الأولى (Prisma — server/prisma/schema.prisma)
+#   - tawfeer_plus : المخطط المرجعي الكامل (SQL — database/*.sql)
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: tawfeerplus-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tawfeer
+      POSTGRES_PASSWORD: tawfeer
+      POSTGRES_DB: tawfeerplus
+    ports:
+      - "5432:5432"
+    volumes:
+      - tawfeerplus_pgdata:/var/lib/postgresql/data
+      - ./docker/init:/docker-entrypoint-initdb.d:ro
+
+volumes:
+  tawfeerplus_pgdata:
